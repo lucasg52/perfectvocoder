@@ -1,0 +1,17 @@
+experiment -> out/rlc_ch  alpha=0.667 C=32 bank=rlc order=3 zeta=0.15 iters=2500 lr=0.3->0.03 init=noise
+/home/tood/perfectvocoder/vocoder.py:54: WavFileWarning: Chunk (non-data) not understood, skipping it.
+  rate, raw = wavfile.read(path)
+  init (noise) loss 3.981771
+    step     1  loss 3.981771  lr 0.3000  |grad| 7.967e-01
+    step   250  loss 0.256873  lr 0.2934  |grad| 4.612e-02
+    step   500  loss 0.240582  lr 0.2743  |grad| 4.438e-02
+    step   750  loss 0.220603  lr 0.2444  |grad| 3.869e-02
+    step  1000  loss 0.202120  lr 0.2068  |grad| 3.301e-02
+    step  1250  loss 0.189649  lr 0.1651  |grad| 2.394e-02
+    step  1500  loss 0.184869  lr 0.1233  |grad| 1.196e-02
+    step  1750  loss 0.183983  lr 0.0857  |grad| 3.424e-03
+    step  2000  loss 0.183958  lr 0.0558  |grad| 7.739e-07
+    step  2250  loss 0.183958  lr 0.0366  |grad| 6.534e-12
+    step  2500  loss 0.183958  lr 0.0300  |grad| 6.323e-13
+  channel RMSE (nats): best 2519Hz 0.352, 2838Hz 0.353, 3196Hz 0.355 | worst 163Hz 0.565, 184Hz 0.556, 207Hz 0.496
+  final loss 0.183958   improvement 95.4%

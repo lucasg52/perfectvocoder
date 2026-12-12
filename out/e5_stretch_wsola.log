@@ -1,0 +1,17 @@
+experiment -> out/e5_stretch_wsola  alpha=1.5 C=32 zeta=0.15 iters=6000 lr=0.3->0.03 init=wsola
+/home/tood/perfectvocoder/vocoder.py:54: WavFileWarning: Chunk (non-data) not understood, skipping it.
+  rate, raw = wavfile.read(path)
+  init (wsola) loss 1.091650
+    step     1  loss 1.091650  lr 0.3000  |grad| 2.212e-01
+    step   600  loss 0.188460  lr 0.2934  |grad| 3.564e-02
+    step  1200  loss 0.170000  lr 0.2743  |grad| 3.251e-02
+    step  1800  loss 0.152373  lr 0.2444  |grad| 3.141e-02
+    step  2400  loss 0.136394  lr 0.2068  |grad| 2.644e-02
+    step  3000  loss 0.121110  lr 0.1650  |grad| 1.984e-02
+    step  3600  loss 0.115231  lr 0.1233  |grad| 1.187e-02
+    step  4200  loss 0.113563  lr 0.0857  |grad| 3.661e-03
+    step  4800  loss 0.113497  lr 0.0558  |grad| 1.600e-08
+    step  5400  loss 0.113497  lr 0.0366  |grad| 7.677e-17
+    step  6000  loss 0.113497  lr 0.0300  |grad| 1.132e-16
+  channel RMSE (nats): best 2237Hz 0.289, 1986Hz 0.289, 2519Hz 0.290 | worst 333Hz 0.389, 296Hz 0.382, 3600Hz 0.380
+  final loss 0.113497   improvement 89.6%

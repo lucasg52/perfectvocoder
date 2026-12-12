@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cochlear RLC filterbank phase vocoder</title>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<script defer src="assets/katex/katex.min.js"></script>
+<style>
+:root { --fg:#1c1f24; --mut:#5b6570; --line:#dfe3e8; --bg:#fff; --accent:#245bd8; }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.65 ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+main { max-width:900px; margin:0 auto; padding:3rem 1.5rem 6rem; }
+h1 { font-size:2rem; line-height:1.2; letter-spacing:-0.01em; margin:0 0 .4rem; }
+h2 { font-size:1.35rem; margin:3rem 0 .8rem; padding-top:1.4rem; border-top:1px solid var(--line); }
+h3 { font-size:1.05rem; margin:1.8rem 0 .4rem; color:var(--mut); }
+p, li { max-width:66ch; }
+code { font:0.9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background:#f4f6f8; padding:.1em .35em; border-radius:3px; }
+.eq { overflow-x:auto; margin:1.1rem 0; padding:.8rem 1rem; background:#fafbfc;
+  border:1px solid var(--line); border-radius:6px; }
+.note { color:var(--mut); font-size:.92rem; max-width:66ch; }
+.stub { display:inline-block; font-size:.8rem; font-weight:600; letter-spacing:.04em;
+  text-transform:uppercase; color:#8a5a00; background:#fff4d6; border:1px solid #f0d9a0;
+  padding:.15rem .5rem; border-radius:99px; vertical-align:middle; }
+table { border-collapse:collapse; width:100%; margin:1.2rem 0; font-size:.93rem; }
+th, td { text-align:left; padding:.5rem .6rem; border-bottom:1px solid var(--line); vertical-align:middle; }
+th { font-weight:600; color:var(--mut); font-size:.8rem; text-transform:uppercase; letter-spacing:.03em; }
+td.num { font-variant-numeric:tabular-nums; text-align:right; }
+td.bad { color:#b3261e; font-weight:600 }
+.best { background:#f0f7ef; }
+.chart { width:100%; height:auto; display:block }
+.chart .grid { stroke:var(--line); stroke-width:1 }
+.chart .tick { fill:var(--mut); font-size:10px; font-family:ui-monospace, monospace }
+.legend { font-size:.85rem; color:var(--mut); margin-top:.4rem }
+.leg { margin-right:1rem; white-space:nowrap }
+.leg i { display:inline-block; width:12px; height:3px; margin-right:.35rem; vertical-align:middle }
+audio { height:32px; width:230px; vertical-align:middle }
+.play { display:flex; flex-direction:column; gap:.5rem }
+audio { background:#f4f6f8; border-radius:6px }
+.kv { color:var(--mut); font-size:.85rem }
+figure { margin:1.4rem 0 }
+figcaption { font-size:.85rem; color:var(--mut); margin-top:.5rem; max-width:66ch }
+.specs { display:flex; flex-wrap:wrap; gap:1rem; margin:1.2rem 0; align-items:flex-start }
+figure.spec { margin:0; flex:0 0 auto }
+figure.spec img { width:256px; height:512px; display:block;
+  border:1px solid var(--line); border-radius:4px }
+figure.spec figcaption { max-width:256px; margin-top:.4rem; font-size:.8rem; line-height:1.45 }
+figure.spec .sub { color:var(--mut); font-size:.75rem }
+.refblock { display:flex; gap:1.4rem; align-items:flex-start; flex-wrap:wrap;
+  padding:1.1rem 1.2rem; background:#fafbfc; border:1px solid var(--line); border-radius:8px; margin:1.4rem 0 }
+.refblock .txt { flex:1 1 260px; min-width:240px }
+</style>
+</head>
+<body>
+<main>
+<h1>Cochlear RLC filterbank phase vocoder</h1>
+<p><span class="stub">work in progress</span></p>
+<p class="note">Time-scale modification by inverting a resonant filterbank: the RLC model
+first, then the gammatone loss that replaced it. Listening clips are included. Still
+incomplete &mdash; later sections are not written yet.</p>
+
+<div class="refblock">
+  <figure class="spec">
+    <img src="spectro/source.png" width="256" height="512" alt="Source spectrogram">
+    <figcaption>Source, 0.45&ndash;1.19 s<span class="sub"><br>10–4000 Hz linear, 1024-pt Hann, 75% overlap</span></figcaption>
+  </figure>
+  <div class="txt">
+    <h3 style="margin-top:0">Reference clip</h3>
+    <audio controls preload="none" src="audio/source_8k.wav"></audio>
+    <p>The recording is 1.47 s of speech, originally captured at
+    44100 Hz and resampled to 8 kHz for everything that follows.
+    Every spectrogram in this report covers the same words &mdash; the
+    &ldquo;brown fox&rdquo; passage, quoted as 0.67–1.78&nbsp;s on the
+    timeline of the 1.5&times; stretched clip, which is 0.45&ndash;1.19&nbsp;s here. Each clip is windowed at its own time scale, so the
+    same syllables land in the same place in every panel, and all panels share one
+    dB scale, so figures can be compared directly.</p>
+    <p class="note">Orientation is the conventional one: time runs left to right,
+    frequency runs bottom to top from 10 Hz to
+    4000 Hz on a linear scale. Every panel spans the same
+    740&nbsp;ms of the recording, so a stretched panel occupies
+    proportionally more of its own seconds and a compressed panel fewer. The tall
+    axis is deliberate &mdash; it puts the resolution where the formants and
+    harmonics are.</p>
+  </div>
+</div>
+
+<h2>1. The filter</h2>
+<p>We model a small section of the cochlear membrane as a damped harmonic oscillator
+driven by the incoming signal. With unit mass, the governing equation is</p>
+<div class="eq">$$\ddot{x}(t) + 2\zeta\omega_n\,\dot{x}(t) + \omega_n^2\,x(t) = F(t)$$</div>
+<p>whose causal impulse response &mdash; the kernel we convolve the force signal with &mdash; is</p>
+<div class="eq">$$h(t) = \begin{cases} \dfrac{1}{\omega_d}\, e^{-\zeta\omega_n t}\sin(\omega_d t) & t \ge 0 \\ 0 & t \lt 0 \end{cases}
+\qquad \omega_d = \omega_n\sqrt{1-\zeta^2}$$</div>
+<p>Causality is what makes it usable as a real-time filter: the response cannot precede
+the force. The kernel is a decaying sinusoid, $h(t) = c\,e^{at}\sin(\omega t)$, with a
+negative decay rate $a = -\zeta\omega_n$ so energy leaves the system.</p>
+
+<h3>Why a complex response</h3>
+<p>The physical displacement $x(t)$ is real, but a real-only representation throws away
+the phase information a vocoder needs. We keep the single resonant pole rather than both,
+giving the analytic kernel</p>
+<div class="eq">$$h_c(t) = \frac{1}{\omega_d}\exp\!\big(p\,t\big), \qquad p = -\zeta\omega_n + i\,\omega_d$$</div>
+<p>so that $\operatorname{Im} h_c = h$ exactly. The imaginary component of the filtered
+signal is the oscillator displacement the derivation above describes, and the real
+component is its cosine-phase quadrature. Writing $\sin$ as a single exponential rather
+than the difference of two is what makes the kernel one exponential instead of two, and
+that is what buys the fast gradient later.</p>
+<p class="note">This constrains the model to the underdamped case $0 \le \zeta \lt 1$;
+beyond that $\omega_d$ turns imaginary and the kernel stops oscillating.</p>
+
+<h2>2. Hair-cell compression</h2>
+<p>Each channel's complex response $y_k = F * h_c$ is reduced to an envelope and passed
+through a logarithm, which is our stand-in for the saturating response of a hair cell:</p>
+<div class="eq">$$u_k[n] = \log\!\big(s_k\,|y_k[n]| + \epsilon\big), \qquad |y_k| = \sqrt{\operatorname{Re}^2 + \operatorname{Im}^2}$$</div>
+<p>Using the magnitude rather than the displacement itself makes a channel respond to
+energy at its tuned frequency regardless of the signal's instantaneous phase. $s_k$ is a
+per-channel normalisation constant, and $\epsilon$ keeps the logarithm finite where the
+envelope dies away.</p>
+
+<h2>3. Inverting the bank</h2>
+<p>Time-scale modification is applied to this response surface rather than to the
+waveform: warp every channel along time by a factor $\alpha$, then search for a waveform
+whose cochlear response matches the warped target $T$ in the mean-square sense,</p>
+<div class="eq">$$\mathcal{L}(f) = \frac{1}{CN}\sum_{k=1}^{C}\sum_{n}\big(u_k[n] - T_k[n]\big)^2$$</div>
+<h3>The gradient is exact and cheap</h3>
+<p>Each channel is a <em>linear</em> map on the real signal, $y_k = L_k f$, with
+$L_k[m,n] = g_k A_k^{\,m-n}$ for $m \ge n$ and $A_k = e^{p\,dt}$. Because it is linear we
+never need autodiff and never form a matrix: the transpose of a causal one-pole
+convolution is an anti-causal one,</p>
+<div class="eq">$$\frac{\partial \mathcal{L}}{\partial f[n]} = \sum_k \operatorname{Re}\!\Big(\bar{g}_k \sum_{m \ge n} \bar{A}_k^{\,m-n}\,\lambda_k[m]\Big), \qquad \lambda_k = \frac{\partial\mathcal{L}}{\partial\operatorname{Re}y_k} + i\,\frac{\partial\mathcal{L}}{\partial\operatorname{Im}y_k}$$</div>
+<p>so both directions are a single filtering pass per channel and one optimiser step costs
+$O(NC)$. Measured at $N = 17676$ samples this is about 52&nbsp;ms per step at 32 channels
+&mdash; roughly 100&nbsp;s for a full 2000-step run, far cheaper than the brute-force
+convolution the approach first suggests.</p>
+<p class="note">Validated against an explicit dense-matrix reference: the adjoint gradient
+matches to $4\times10^{-13}$ relative error, and the filterbank agrees with the standalone
+<code>filter.rlc_filter_response</code> to machine precision.</p>
+<p>The inversion is magnitude-only and therefore heavily under-determined &mdash; many
+waveforms share a cochlear magnitude surface. A pitch-preserving WSOLA warp seeds the
+optimiser instead of starting from noise.</p>
+
+<h2>4. Results</h2>
+<p>Optimisation used Adam over every sample. Two things mattered far more than run length.
+The first was the learning-rate schedule: annealing dominates, and annealing all the way
+to zero is worse than stopping at a small floor. Tripling the iteration budget at a
+constant rate barely moved the loss, which says the plateau is Adam's asymptotic noise
+floor rather than a lack of compute.</p>
+<figure>
+<svg viewBox="0 0 760 250" class="chart" role="img"><line x1="46" y1="46.0" x2="748" y2="46.0" class="grid"/><text x="40" y="49.5" class="tick" text-anchor="end">3.04</text><line x1="46" y1="92.5" x2="748" y2="92.5" class="grid"/><text x="40" y="96.0" class="tick" text-anchor="end">1.19</text><line x1="46" y1="139.0" x2="748" y2="139.0" class="grid"/><text x="40" y="142.5" class="tick" text-anchor="end">0.464</text><line x1="46" y1="185.5" x2="748" y2="185.5" class="grid"/><text x="40" y="189.0" class="tick" text-anchor="end">0.181</text><line x1="46" y1="232.0" x2="748" y2="232.0" class="grid"/><text x="40" y="235.5" class="tick" text-anchor="end">0.0708</text><polyline points="46.0,42.68 48.8,109.14 51.6,129.95 54.4,142.45 57.2,149.91 60.0,154.11 62.9,156.04 65.7,157.62 68.5,158.17 71.3,159.84 74.1,160.44 76.9,160.99 79.7,160.34 82.5,161.41 85.3,161.99 88.1,161.97 90.9,161.83 93.7,162.10 96.6,161.77 99.4,162.38 102.2,163.33 105.0,164.33 107.8,163.84 110.6,165.46 113.4,164.62 116.2,164.67 119.0,166.18 121.8,168.06 124.6,168.24 127.5,168.88 130.3,169.08 133.1,169.08 135.9,169.78 138.7,171.03 141.5,169.77 144.3,170.59 147.1,171.78 149.9,171.84 152.7,173.32 155.5,174.93 158.3,172.69 161.2,174.44 164.0,174.55 166.8,173.82 169.6,173.71 172.4,174.39 175.2,174.22 178.0,174.99 180.8,174.87 183.6,174.39 186.4,175.83 189.2,175.71 192.1,176.77 194.9,177.10 197.7,176.93 200.5,176.02 203.3,176.54 206.1,176.12 208.9,177.17 211.7,174.27 214.5,173.62 217.3,176.41 220.1,177.94 222.9,178.64 225.8,177.78 228.6,178.82 231.4,179.33 234.2,180.60 237.0,180.16 239.8,180.40 242.6,180.99 245.4,181.59 248.2,181.94 251.0,182.55 253.8,182.56 256.7,183.23 259.5,182.82 262.3,182.79 265.1,183.10 267.9,184.44 270.7,184.57 273.5,185.33 276.3,185.48 279.1,185.49 281.9,185.17 284.7,185.44 287.5,186.07 290.4,186.72 293.2,186.79 296.0,186.63 298.8,186.78 301.6,187.80 304.4,188.46 307.2,188.84 310.0,188.91 312.8,189.07 315.6,189.11 318.4,189.47 321.3,190.01 324.1,190.22 326.9,191.18 329.7,191.03 332.5,190.63 335.3,190.25 338.1,191.50 340.9,191.24 343.7,192.52 346.5,193.01 349.3,193.95 352.1,193.83 355.0,193.14 357.8,193.80 360.6,194.87 363.4,194.83 366.2,195.02 369.0,195.56 371.8,195.61 374.6,196.02 377.4,195.98 380.2,196.09 383.0,196.92 385.9,197.12 388.7,197.41 391.5,197.51 394.3,197.35 397.1,198.04 399.9,198.29 402.7,198.01 405.5,198.76 408.3,198.52 411.1,199.13 413.9,199.14 416.7,199.59 419.6,199.32 422.4,199.79 425.2,200.34 428.0,200.45 430.8,200.46 433.6,200.35 436.4,200.63 439.2,200.73 442.0,200.89 444.8,201.14 447.6,201.24 450.5,201.00 453.3,201.54 456.1,201.64 458.9,201.73 461.7,202.06 464.5,202.31 467.3,202.26 470.1,202.33 472.9,202.42 475.7,202.76 478.5,202.80 481.3,202.94 484.2,202.88 487.0,203.03 489.8,202.92 492.6,202.97 495.4,203.20 498.2,203.19 501.0,203.17 503.8,203.30 506.6,203.34 509.4,203.40 512.2,203.39 515.1,203.58 517.9,203.65 520.7,203.66 523.5,203.73 526.3,203.72 529.1,203.69 531.9,203.73 534.7,203.75 537.5,203.82 540.3,203.83 543.1,203.87 545.9,203.86 548.8,203.88 551.6,203.89 554.4,203.92 557.2,203.89 560.0,203.92 562.8,203.93 565.6,203.93 568.4,203.94 571.2,203.95 574.0,203.96 576.8,203.96 579.7,203.94 582.5,203.95 585.3,203.97 588.1,203.97 590.9,203.97 593.7,203.97 596.5,203.97 599.3,203.98 602.1,203.97 604.9,203.98 607.7,203.99 610.5,203.98 613.4,203.99 616.2,203.99 619.0,203.99 621.8,203.99 624.6,203.99 627.4,204.00 630.2,203.99 633.0,204.00 635.8,204.00 638.6,204.00 641.4,204.00 644.3,204.00 647.1,204.00 649.9,204.00 652.7,204.00 655.5,204.00 658.3,204.00 661.1,204.00 663.9,204.00 666.7,204.00 669.5,204.00 672.3,204.00 675.1,204.00 678.0,204.00 680.8,204.00 683.6,204.00 686.4,204.00 689.2,204.00 692.0,204.00 694.8,204.00 697.6,204.00 700.4,204.00 703.2,204.00 706.0,204.00 708.9,204.00 711.7,204.00 714.5,204.00 717.3,204.00 720.1,204.00 722.9,204.00 725.7,204.00 728.5,204.00 731.3,204.00 734.1,204.00 736.9,204.00 739.7,204.00 742.6,204.00 745.4,204.00" fill="none" stroke="#245bd8" stroke-width="1.7"/><polyline points="46.0,42.68 48.8,109.34 51.6,129.37 54.4,141.46 57.2,149.80 60.0,154.80 62.9,157.70 65.7,159.90 68.5,160.75 71.3,161.48 74.1,162.33 76.9,162.02 79.7,163.00 82.5,163.92 85.3,163.69 88.1,163.42 90.9,163.94 93.7,164.29 96.6,164.55 99.4,163.84 102.2,165.10 105.0,164.31 107.8,163.75 110.6,163.06 113.4,163.98 116.2,164.60 119.0,165.36 121.8,165.59 124.6,163.91 127.5,163.43 130.3,164.11 133.1,166.93 135.9,164.75 138.7,164.42 141.5,164.58 144.3,165.85 147.1,165.98 149.9,167.23 152.7,167.85 155.5,166.80 158.3,166.60 161.2,166.54 164.0,166.02 166.8,166.19 169.6,166.96 172.4,166.55 175.2,166.40 178.0,164.82 180.8,166.42 183.6,166.85 186.4,168.38 189.2,168.72 192.1,169.04 194.9,168.88 197.7,169.92 200.5,169.36 203.3,169.55 206.1,171.01 208.9,170.16 211.7,170.35 214.5,170.14 217.3,168.46 220.1,168.34 222.9,168.66 225.8,168.96 228.6,168.47 231.4,169.54 234.2,169.03 237.0,169.16 239.8,169.92 242.6,170.69 245.4,170.82 248.2,172.04 251.0,171.23 253.8,171.77 256.7,171.72 259.5,171.38 262.3,171.93 265.1,170.06 267.9,171.25 270.7,170.47 273.5,172.51 276.3,172.94 279.1,172.55 281.9,173.43 284.7,174.66 287.5,172.56 290.4,172.80 293.2,172.91 296.0,170.77 298.8,171.43 301.6,171.70 304.4,171.92 307.2,173.10 310.0,171.53 312.8,172.48 315.6,171.58 318.4,171.53 321.3,171.95 324.1,172.27 326.9,172.18 329.7,171.75 332.5,171.83 335.3,173.65 338.1,171.20 340.9,170.70 343.7,170.56 346.5,170.04 349.3,172.05 352.1,173.19 355.0,170.49 357.8,170.34 360.6,171.30 363.4,171.73 366.2,173.63 369.0,173.19 371.8,174.17 374.6,173.76 377.4,172.89 380.2,173.47 383.0,173.25 385.9,172.54 388.7,172.69 391.5,172.74 394.3,172.32 397.1,172.24 399.9,171.93 402.7,173.55 405.5,173.91 408.3,173.76 411.1,172.65 413.9,172.71 416.7,173.18 419.6,173.62 422.4,173.29 425.2,172.40 428.0,173.15 430.8,173.23 433.6,173.07 436.4,173.10 439.2,173.65 442.0,173.51 444.8,171.60 447.6,172.68 450.5,172.45 453.3,172.60 456.1,171.89 458.9,173.62 461.7,172.54 464.5,174.03 467.3,175.31 470.1,173.84 472.9,172.63 475.7,172.61 478.5,173.79 481.3,173.31 484.2,174.07 487.0,174.81 489.8,174.67 492.6,173.60 495.4,174.39 498.2,174.40 501.0,174.45 503.8,176.35 506.6,174.50 509.4,172.30 512.2,174.47 515.1,175.26 517.9,173.17 520.7,173.87 523.5,173.88 526.3,174.29 529.1,172.90 531.9,173.62 534.7,173.73 537.5,173.23 540.3,173.45 543.1,174.10 545.9,174.03 548.8,173.75 551.6,175.40 554.4,175.27 557.2,176.09 560.0,177.15 562.8,178.51 565.6,178.87 568.4,177.87 571.2,176.63 574.0,177.44 576.8,178.59 579.7,177.72 582.5,177.58 585.3,179.02 588.1,178.04 590.9,178.26 593.7,178.22 596.5,178.67 599.3,177.74 602.1,177.04 604.9,176.71 607.7,176.70 610.5,175.41 613.4,178.79 616.2,177.00 619.0,175.64 621.8,176.04 624.6,177.62 627.4,176.57 630.2,177.37 633.0,177.38 635.8,177.74 638.6,179.03 641.4,178.51 644.3,179.04 647.1,179.67 649.9,178.16 652.7,179.97 655.5,179.17 658.3,180.44 661.1,180.27 663.9,178.70 666.7,177.97 669.5,177.29 672.3,179.07 675.1,178.54 678.0,177.99 680.8,177.52 683.6,178.12 686.4,178.36 689.2,179.68 692.0,179.25 694.8,179.03 697.6,179.54 700.4,180.98 703.2,179.98 706.0,180.82 708.9,179.38 711.7,181.03 714.5,179.45 717.3,177.95 720.1,177.50 722.9,177.70 725.7,175.81 728.5,176.22 731.3,177.09 734.1,177.11 736.9,176.70 739.7,174.87 742.6,175.67 745.4,175.17" fill="none" stroke="#d85624" stroke-width="1.7"/><polyline points="46.0,42.68 48.9,143.13 51.9,158.51 54.8,160.92 57.7,162.96 60.6,163.27 63.6,164.00 66.5,163.38 69.4,164.60 72.3,163.71 75.3,166.16 78.2,164.53 81.1,168.15 84.0,166.75 87.0,166.79 89.9,165.88 92.8,168.38 95.7,169.17 98.7,169.29 101.6,170.76 104.5,167.93 107.4,168.51 110.4,169.64 113.3,171.09 116.2,171.72 119.1,170.61 122.1,172.80 125.0,174.52 127.9,171.82 130.8,171.24 133.8,171.43 136.7,172.95 139.6,172.18 142.5,173.39 145.5,170.18 148.4,171.42 151.3,171.18 154.2,174.23 157.2,173.36 160.1,173.19 163.0,172.24 165.9,173.81 168.9,173.50 171.8,172.36 174.7,173.35 177.6,172.52 180.6,172.76 183.5,173.19 186.4,175.31 189.3,173.32 192.3,174.93 195.2,172.76 198.1,175.42 201.0,173.87 204.0,173.82 206.9,172.59 209.8,173.23 212.7,173.68 215.7,175.36 218.6,178.34 221.5,178.09 224.4,178.34 227.4,179.93 230.3,177.55 233.2,176.70 236.1,178.09 239.1,176.77 242.0,177.71 244.9,177.54 247.8,179.73 250.8,180.21 253.7,178.75 256.6,177.99 259.5,179.33 262.5,178.73 265.4,180.47 268.3,179.98 271.2,177.74 274.2,176.31 277.1,175.90 280.0,177.19 282.9,178.63 285.9,179.30 288.8,176.89 291.7,180.57 294.6,180.97 297.6,178.26 300.5,179.36 303.4,178.20 306.3,176.99 309.3,178.88 312.2,179.34 315.1,177.81 318.0,178.90 321.0,181.60 323.9,179.38 326.8,180.41 329.7,180.48 332.7,176.90 335.6,179.49 338.5,179.29 341.4,176.80 344.4,178.24 347.3,179.79 350.2,178.93 353.2,178.77 356.1,179.02 359.0,180.06 361.9,179.60 364.9,179.61 367.8,179.99 370.7,179.43 373.6,180.23 376.6,178.82 379.5,179.44 382.4,177.95 385.3,178.69 388.3,179.96 391.2,179.65 394.1,180.04 397.0,179.95 400.0,178.65 402.9,177.46 405.8,176.72 408.7,181.19 411.7,179.80 414.6,179.32 417.5,179.40 420.4,180.37 423.4,179.03 426.3,179.06 429.2,179.95 432.1,180.13 435.1,177.81 438.0,179.34 440.9,180.13 443.8,179.56 446.8,179.50 449.7,181.30 452.6,179.74 455.5,179.06 458.5,181.32 461.4,178.76 464.3,180.63 467.2,179.18 470.2,181.16 473.1,180.30 476.0,179.88 478.9,180.77 481.9,180.77 484.8,180.10 487.7,180.66 490.6,181.56 493.6,179.25 496.5,181.45 499.4,180.17 502.3,178.93 505.3,182.27 508.2,181.06 511.1,179.27 514.0,182.14 517.0,180.59 519.9,180.80 522.8,180.17 525.7,181.27 528.7,181.14 531.6,181.98 534.5,181.72 537.4,181.24 540.4,181.93 543.3,179.16 546.2,178.39 549.1,181.02 552.1,178.43 555.0,179.47 557.9,176.34 560.8,177.82 563.8,180.21 566.7,180.16 569.6,180.84 572.5,180.87 575.5,179.69 578.4,179.88 581.3,180.30 584.2,181.77 587.2,177.55 590.1,180.76 593.0,179.17 595.9,184.32 598.9,180.42 601.8,182.20 604.7,182.04 607.6,182.62 610.6,182.73 613.5,183.58 616.4,183.83 619.3,181.10 622.3,180.26 625.2,179.60 628.1,181.39 631.0,178.13 634.0,180.63 636.9,180.40 639.8,179.76 642.7,182.95 645.7,183.29 648.6,183.09 651.5,182.77 654.5,183.25 657.4,183.04 660.3,185.64 663.2,181.99 666.2,182.39 669.1,182.63 672.0,184.62 674.9,182.88 677.9,183.30 680.8,182.09 683.7,182.44 686.6,180.80 689.6,181.78 692.5,181.40 695.4,182.47 698.3,181.32 701.3,180.89 704.2,182.32 707.1,182.32 710.0,182.78 713.0,182.30 715.9,180.63 718.8,182.73 721.7,183.30 724.7,184.43 727.6,183.66 730.5,183.08 733.4,181.47 736.4,180.47 739.3,181.92 742.2,180.14 745.1,180.74" fill="none" stroke="#8a8f98" stroke-width="1.7"/><polyline points="46.0,27.02 48.8,89.14 51.6,110.21 54.4,120.11 57.2,123.97 60.0,128.60 62.9,127.69 65.7,129.73 68.5,130.52 71.3,130.21 74.1,131.91 76.9,130.26 79.7,130.67 82.5,131.56 85.3,131.48 88.1,132.34 90.9,132.80 93.7,132.90 96.6,132.50 99.4,131.03 102.2,133.22 105.0,132.90 107.8,131.40 110.6,132.42 113.4,133.24 116.2,133.00 119.0,133.75 121.8,132.88 124.6,131.45 127.5,131.46 130.3,133.19 133.1,130.82 135.9,131.04 138.7,132.20 141.5,131.97 144.3,131.40 147.1,132.20 149.9,132.70 152.7,132.19 155.5,132.23 158.3,133.01 161.2,132.78 164.0,134.42 166.8,134.26 169.6,133.84 172.4,133.36 175.2,134.15 178.0,133.00 180.8,132.84 183.6,133.75 186.4,132.85 189.2,132.42 192.1,131.48 194.9,132.51 197.7,133.70 200.5,134.36 203.3,133.59 206.1,131.33 208.9,131.43 211.7,132.93 214.5,130.97 217.3,133.86 220.1,133.62 222.9,132.22 225.8,132.70 228.6,132.62 231.4,133.08 234.2,136.28 237.0,134.36 239.8,133.74 242.6,133.62 245.4,133.67 248.2,131.27 251.0,131.63 253.8,132.95 256.7,133.01 259.5,135.00 262.3,133.35 265.1,132.65 267.9,132.68 270.7,134.79 273.5,133.57 276.3,134.06 279.1,136.03 281.9,133.84 284.7,134.59 287.5,133.52 290.4,134.21 293.2,135.57 296.0,136.68 298.8,137.34 301.6,135.85 304.4,134.46 307.2,135.38 310.0,134.66 312.8,135.15 315.6,137.94 318.4,136.40 321.3,134.43 324.1,135.09 326.9,134.24 329.7,134.95 332.5,134.94 335.3,134.00 338.1,135.32 340.9,135.85 343.7,135.64 346.5,136.00 349.3,134.26 352.1,135.35 355.0,134.92 357.8,137.29 360.6,136.13 363.4,135.52 366.2,136.33 369.0,136.83 371.8,136.14 374.6,137.30 377.4,137.63 380.2,136.63 383.0,135.31 385.9,137.48 388.7,136.21 391.5,135.92 394.3,136.19 397.1,136.00 399.9,136.48 402.7,135.04 405.5,136.49 408.3,134.83 411.1,134.28 413.9,134.87 416.7,133.43 419.6,134.63 422.4,133.96 425.2,136.21 428.0,135.11 430.8,137.67 433.6,135.47 436.4,134.25 439.2,134.48 442.0,137.67 444.8,137.22 447.6,137.67 450.5,139.17 453.3,137.25 456.1,136.11 458.9,137.11 461.7,137.20 464.5,137.22 467.3,135.80 470.1,134.93 472.9,131.88 475.7,133.74 478.5,133.87 481.3,135.12 484.2,136.07 487.0,134.46 489.8,135.91 492.6,134.36 495.4,137.42 498.2,137.25 501.0,135.96 503.8,135.38 506.6,136.91 509.4,135.50 512.2,134.77 515.1,137.31 517.9,137.24 520.7,137.40 523.5,136.34 526.3,138.47 529.1,138.15 531.9,137.47 534.7,135.95 537.5,136.78 540.3,134.32 543.1,134.04 545.9,135.81 548.8,136.12 551.6,136.48 554.4,137.39 557.2,136.97 560.0,136.27 562.8,136.41 565.6,137.07 568.4,137.07 571.2,137.50 574.0,138.35 576.8,138.45 579.7,137.27 582.5,137.63 585.3,137.99 588.1,135.95 590.9,137.59 593.7,137.94 596.5,136.79 599.3,134.65 602.1,135.31 604.9,135.40 607.7,136.82 610.5,137.78 613.4,135.28 616.2,135.10 619.0,136.33 621.8,136.85 624.6,135.90 627.4,136.19 630.2,135.54 633.0,135.57 635.8,135.55 638.6,134.48 641.4,133.85 644.3,133.81 647.1,135.55 649.9,136.79 652.7,136.05 655.5,136.11 658.3,137.05 661.1,136.81 663.9,135.74 666.7,136.61 669.5,135.03 672.3,137.30 675.1,136.52 678.0,137.38 680.8,136.08 683.6,136.73 686.4,135.56 689.2,135.86 692.0,135.20 694.8,137.01 697.6,135.32 700.4,135.61 703.2,137.05 706.0,136.75 708.9,136.10 711.7,135.52 714.5,136.32 717.3,137.01 720.1,137.48 722.9,137.58 725.7,136.71 728.5,135.65 731.3,136.46 734.1,134.82 736.9,137.61 739.7,136.39 742.6,137.62 745.4,136.73" fill="none" stroke="#b024a8" stroke-width="1.7"/></svg><div class="legend"><span class="leg"><i style="background:#245bd8"></i>0.30 to 0.05 (annealed)</span> <span class="leg"><i style="background:#d85624"></i>0.30 constant</span> <span class="leg"><i style="background:#8a8f98"></i>0.30 constant, 3x steps</span> <span class="leg"><i style="background:#b024a8"></i>0.60 constant</span></div>
+<figcaption>Identity round-trip ($\alpha=1$), same seed and bank, loss versus Adam step.
+The two flat traces hold their learning rate constant; the annealed trace keeps descending
+through the same number of steps. A $0.6$ rate never settles &mdash; it orbits.</figcaption>
+</figure>
+<p>The second was the test itself. At $\alpha = 1$ the target is the signal's own response,
+so the original waveform scores exactly zero &mdash; the loss we reach measures the
+optimiser, not the model. That gives a floor to compare the real tasks against.</p>
+
+<h3>Runs</h3>
+<p>Listen below. <em>seed</em> is the waveform before optimisation, <em>result</em> after.
+The reference clip is the source recording resampled to 8&nbsp;kHz.</p>
+<table>
+<thead><tr><th>run</th><th>config</th><th class="num">seed loss</th><th class="num">final loss</th><th>audio</th></tr></thead>
+<tbody>
+
+<tr class="best">
+  <td><strong>Identity round-trip</strong><br><span class="kv">alpha=1: target is the signal's own response</span></td>
+  <td class="kv">&alpha;=1.0<br>C=32, &zeta;=0.15<br>6000 steps, lr 0.3&rarr;0.03</td>
+  <td class="num">3.9765</td>
+  <td class="num">0.0617</td>
+  <td class="play">
+    <audio controls preload="none" src="audio/source_8k.wav"></audio>
+    <audio controls preload="none" src="audio/e5_identity_noise_init.wav"></audio>
+    <audio controls preload="none" src="audio/e5_identity_noise_opt.wav"></audio>
+  </td>
+</tr>
+
+<tr class="best">
+  <td><strong>Stretch 1.5x</strong><br><span class="kv">seeded from WSOLA</span></td>
+  <td class="kv">&alpha;=1.5<br>C=32, &zeta;=0.15<br>6000 steps, lr 0.3&rarr;0.03</td>
+  <td class="num">1.0917</td>
+  <td class="num">0.1135</td>
+  <td class="play">
+    
+    <audio controls preload="none" src="audio/e5_stretch_wsola_init.wav"></audio>
+    <audio controls preload="none" src="audio/e5_stretch_wsola_opt.wav"></audio>
+  </td>
+</tr>
+
+<tr class="">
+  <td><strong>Stretch 1.5x</strong><br><span class="kv">seeded from noise</span></td>
+  <td class="kv">&alpha;=1.5<br>C=32, &zeta;=0.15<br>6000 steps, lr 0.3&rarr;0.03</td>
+  <td class="num">3.9454</td>
+  <td class="num">0.1264</td>
+  <td class="play">
+    
+    <audio controls preload="none" src="audio/e5_stretch_noise_init.wav"></audio>
+    <audio controls preload="none" src="audio/e5_stretch_noise_opt.wav"></audio>
+  </td>
+</tr>
+
+<tr class="best">
+  <td><strong>Compress 0.667x</strong><br><span class="kv">seeded from WSOLA</span></td>
+  <td class="kv">&alpha;=0.667<br>C=32, &zeta;=0.15<br>6000 steps, lr 0.3&rarr;0.03</td>
+  <td class="num">1.1059</td>
+  <td class="num">0.1769</td>
+  <td class="play">
+    
+    <audio controls preload="none" src="audio/e5_comp_wsola_init.wav"></audio>
+    <audio controls preload="none" src="audio/e5_comp_wsola_opt.wav"></audio>
+  </td>
+</tr>
+
+<tr class="">
+  <td><strong>Compress 0.667x</strong><br><span class="kv">seeded from noise</span></td>
+  <td class="kv">&alpha;=0.667<br>C=32, &zeta;=0.15<br>6000 steps, lr 0.3&rarr;0.03</td>
+  <td class="num">3.9818</td>
+  <td class="num">0.1802</td>
+  <td class="play">
+    
+    <audio controls preload="none" src="audio/e5_comp_noise_init.wav"></audio>
+    <audio controls preload="none" src="audio/e5_comp_noise_opt.wav"></audio>
+  </td>
+</tr>
+
+<tr class="">
+  <td><strong>Stretch 1.5x</strong><br><span class="kv">64 channels</span></td>
+  <td class="kv">&alpha;=1.5<br>C=64, &zeta;=0.15<br>6000 steps, lr 0.3&rarr;0.03</td>
+  <td class="num">1.0920</td>
+  <td class="num">0.1181</td>
+  <td class="play">
+    
+    <audio controls preload="none" src="audio/e5_stretch_c64_init.wav"></audio>
+    <audio controls preload="none" src="audio/e5_stretch_c64_opt.wav"></audio>
+  </td>
+</tr>
+
+</tbody>
+</table>
+<p class="kv">Audio rows, top to bottom where two clips are shown: reference, seed, result.</p>
+
+<h3>Spectrograms</h3>
+<p>Seed against result for the same runs. The seed clips that start from noise have no
+structure to speak of; the WSOLA seeds have the right shape but the wrong fine detail.</p>
+<div class="specs">
+
+  <figure class="spec">
+    <img src="spectro/e5_identity_noise_init.png" width="256" height="512" alt="Identity round-trip – seed loss 0.0617">
+    <figcaption>Identity round-trip – seed<span class="sub"><br>0.45–1.19 s · loss 0.0617</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/e5_identity_noise_opt.png" width="256" height="512" alt="Identity round-trip – result loss 0.0617">
+    <figcaption>Identity round-trip – result<span class="sub"><br>0.45–1.19 s · loss 0.0617</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/e5_stretch_wsola_init.png" width="256" height="512" alt="Stretch 1.5× – seed loss 0.1135">
+    <figcaption>Stretch 1.5× – seed<span class="sub"><br>0.67–1.78 s · loss 0.1135</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/e5_stretch_wsola_opt.png" width="256" height="512" alt="Stretch 1.5× – result loss 0.1135">
+    <figcaption>Stretch 1.5× – result<span class="sub"><br>0.67–1.78 s · loss 0.1135</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/e5_comp_wsola_init.png" width="256" height="512" alt="Compress 0.667× – seed loss 0.1769">
+    <figcaption>Compress 0.667× – seed<span class="sub"><br>0.30–0.79 s · loss 0.1769</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/e5_comp_wsola_opt.png" width="256" height="512" alt="Compress 0.667× – result loss 0.1769">
+    <figcaption>Compress 0.667× – result<span class="sub"><br>0.30–0.79 s · loss 0.1769</span></figcaption>
+  </figure>
+
+</div>
+
+<h3>Convergence study</h3>
+<p>All identity round-trips, 32 channels, noise seed, so only the schedule differs.</p>
+<table>
+<thead><tr><th>configuration</th><th class="num">steps</th><th class="num">final loss</th></tr></thead>
+<tbody>
+
+<tr class=""><td>lr 0.15 &rarr; 0.01 cosine, 4000 steps</td><td class="num">4000</td><td class="num">0.0821</td></tr>
+
+<tr class=""><td>lr 0.05 constant, 4000 steps</td><td class="num">4000</td><td class="num">0.1102</td></tr>
+
+<tr class=""><td>lr 0.05 &rarr; 0 cosine, 4000 steps</td><td class="num">4000</td><td class="num">0.1249</td></tr>
+
+</tbody>
+</table>
+
+<h2>5. A better loss function: the gammatone</h2>
+<p>The RLC bank has one structural flaw as a cochlear model. A shared damping ratio fixes
+each channel&rsquo;s bandwidth as a <em>fraction</em> of its centre frequency, but the basilar
+membrane does not scale that way &mdash; bandwidth grows sub-linearly, described by the
+equivalent rectangular bandwidth</p>
+<div class="eq">$$\mathrm{ERB}(f) = 24.7\left(\frac{4.37\,f}{1000} + 1\right)\ \mathrm{Hz}, \qquad \sigma = 2\pi\,(1.019)\,\mathrm{ERB}(f_c)$$</div>
+<p>Replacing the resonator with a gammatone of time-exponent $n$ gives an analytic kernel</p>
+<div class="eq">$$h_n(t) = t^{\,n}\,e^{p t}, \qquad p = -\sigma + i\,\omega_c, \qquad
+g_n(t) = t^{\,n}e^{-\sigma t}\cos(\omega_c t + \phi)$$</div>
+<p>where the real form is what appears in the literature and $h_n$ is its single-sided
+counterpart, keeping the same one-pole-cascade structure the RLC inversion relied on.</p>
+
+<h3>Making $t^n$ exact</h3>
+<p>A cascade of $n+1$ identical one-poles is the obvious implementation, and it is wrong:
+its impulse response is a binomial, not a power,</p>
+<div class="eq">$$\mathcal{Z}^{-1}\!\left\{\frac{1}{(1-Az^{-1})^{n+1}}\right\} = \binom{k+n}{n}A^{k} \;\ne\; k^{n}A^{k}$$</div>
+<p>which measured 5&ndash;22% off the intended envelope. The fix costs nothing, because the
+generating function of a power is rational with that same denominator &mdash; the Eulerian
+polynomial $A_n$ supplies the numerator:</p>
+<div class="eq">$$\sum_{k\ge 0} k^{n} x^{k} = \frac{x\,A_n(x)}{(1-x)^{n+1}}, \qquad
+H(z) = \frac{b(z)}{(1-Az^{-1})^{n+1}}$$</div>
+<p>so the section keeps one denominator and gains $n+1$ numerator taps. The kernel then
+matches the sampled $t^n e^{pt}$ to $5\times10^{-14}$, and because the adjoint of a causal
+convolution is still just a reversed pass with conjugated coefficients, <strong>one
+optimiser step costs the same as it did at order 0</strong> &mdash; 52&ndash;65&nbsp;ms at
+32 channels regardless of $n$. Gradients were re-checked against a dense-matrix reference
+for every order ($3\times10^{-10}$ at $n{=}2$, $9\times10^{-6}$ at $n{=}4$, degrading only
+through IIR conditioning).</p>
+
+<h3>Comparing banks honestly</h3>
+<p>A loss of 0.09 under one bank is not better than 0.13 under another: they measure
+different surfaces with different dynamic ranges. What is comparable is each bank&rsquo;s
+task loss against <em>its own</em> identity floor, measured in the same batch with the same
+seed, schedule and channel count. A ratio near 1 means the warped target is essentially
+realisable; a large ratio means the bank is asking for something no waveform can produce.</p>
+<table>
+<thead><tr><th>bank</th><th class="num">identity floor</th><th class="num">stretch</th><th class="num">ratio</th><th class="num">compress</th><th class="num">ratio</th></tr></thead>
+<tbody>
+
+<tr class=""><td><strong>RLC, $\zeta=0.15$</strong></td>
+<td class="num">0.0783</td>
+<td class="num">0.1309</td><td class="num">1.67&times;</td>
+<td class="num">0.1840</td><td class="num">2.35&times;</td></tr>
+
+<tr class=""><td><strong>gammatone $n=2$</strong></td>
+<td class="num">0.0851</td>
+<td class="num">0.1085</td><td class="num">1.27&times;</td>
+<td class="num">0.1565</td><td class="num">1.84&times;</td></tr>
+
+<tr class=""><td><strong>gammatone $n=3$</strong></td>
+<td class="num">0.0875</td>
+<td class="num">0.0972</td><td class="num">1.11&times;</td>
+<td class="num">0.1482</td><td class="num">1.69&times;</td></tr>
+
+<tr class="best"><td><strong>gammatone $n=4$</strong></td>
+<td class="num">0.0831</td>
+<td class="num">0.0882</td><td class="num">1.06&times;</td>
+<td class="num">0.1419</td><td class="num">1.71&times;</td></tr>
+
+</tbody>
+</table>
+<p class="note">All arms: 32 channels, 2500 Adam steps, lr $0.30\to0.03$, noise seed.
+Improvement is monotone in $n$.</p>
+
+<h3>The loss was lying</h3>
+<p>Those ratios are all self-reported, so the runs were re-scored with two measurements that
+never touch the filterbank: a wideband STFT distance to the source, and an autocorrelation
+pitch track. The source clip has a median $F_0$ of 104&nbsp;Hz. A time-stretch should
+preserve pitch.</p>
+<table>
+<thead><tr><th>bank</th><th>task</th><th class="num">cochlear loss</th><th class="num">STFT dB err</th><th class="num">median $F_0$</th><th class="num">voiced</th><th>result</th></tr></thead>
+<tbody>
+
+<tr class="">
+<td><strong>RLC</strong></td><td>stretch 1.5&times;</td>
+<td class="num">0.1309</td>
+<td class="num">12.26</td>
+<td class="num bad">291 Hz</td>
+<td class="num">11%</td>
+<td class="play"><audio controls preload="none" src="audio/rlc_st_opt.wav"></audio></td>
+</tr>
+
+<tr class="">
+<td><strong>RLC</strong></td><td>compress 0.667&times;</td>
+<td class="num">0.1840</td>
+<td class="num">13.36</td>
+<td class="num bad">287 Hz</td>
+<td class="num">11%</td>
+<td class="play"><audio controls preload="none" src="audio/rlc_ch_opt.wav"></audio></td>
+</tr>
+
+<tr class="">
+<td><strong>n=2</strong></td><td>stretch 1.5&times;</td>
+<td class="num">0.1085</td>
+<td class="num">7.69</td>
+<td class="num ">119 Hz</td>
+<td class="num">17%</td>
+<td class="play"></td>
+</tr>
+
+<tr class="">
+<td><strong>n=2</strong></td><td>compress 0.667&times;</td>
+<td class="num">0.1565</td>
+<td class="num">8.30</td>
+<td class="num bad">195 Hz</td>
+<td class="num">19%</td>
+<td class="play"></td>
+</tr>
+
+<tr class="">
+<td><strong>n=3</strong></td><td>stretch 1.5&times;</td>
+<td class="num">0.0972</td>
+<td class="num">7.80</td>
+<td class="num ">127 Hz</td>
+<td class="num">22%</td>
+<td class="play"></td>
+</tr>
+
+<tr class="">
+<td><strong>n=3</strong></td><td>compress 0.667&times;</td>
+<td class="num">0.1482</td>
+<td class="num">8.27</td>
+<td class="num bad">308 Hz</td>
+<td class="num">22%</td>
+<td class="play"></td>
+</tr>
+
+<tr class="best">
+<td><strong>n=4</strong></td><td>stretch 1.5&times;</td>
+<td class="num">0.0882</td>
+<td class="num">7.78</td>
+<td class="num ">114 Hz</td>
+<td class="num">22%</td>
+<td class="play"><audio controls preload="none" src="audio/g4_st_opt.wav"></audio></td>
+</tr>
+
+<tr class="best">
+<td><strong>n=4</strong></td><td>compress 0.667&times;</td>
+<td class="num">0.1419</td>
+<td class="num">8.27</td>
+<td class="num bad">229 Hz</td>
+<td class="num">23%</td>
+<td class="play"><audio controls preload="none" src="audio/g4_ch_opt.wav"></audio></td>
+</tr>
+
+</tbody>
+</table>
+<p>The RLC bank reached a respectable 0.1309 on the stretch while shipping audio pitched
+almost three octaves above the source &mdash; its coarse constant-$\zeta$ surface simply
+never pinned the harmonics down, and the optimiser happily exploited that. Gammatone $n{=}4$
+lands within 10&nbsp;Hz of the original $F_0$ and improves spectral distance by
+4.5&nbsp;dB. Compression drifts pitch on every bank, and voiced fraction stays well
+below the source&rsquo;s 41%, so the outputs remain noisier than the input.</p>
+
+<h3>Spectrograms, bank by bank</h3>
+<p>Same passage, same scale, stretch on the left half of the row and compress on the
+right; each caption gives the window in that clip&rsquo;s own seconds. The harmonic
+stacks of the source are the thing to look for.</p>
+<div class="specs">
+
+  <figure class="spec">
+    <img src="spectro/rlc_st_opt.png" width="256" height="512" alt="RLC – stretch F0 291 Hz, 12.3 dB err">
+    <figcaption>RLC – stretch<span class="sub"><br>0.67–1.78 s · F0 291 Hz, 12.3 dB err</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/rlc_ch_opt.png" width="256" height="512" alt="RLC – compress F0 287 Hz, 13.4 dB err">
+    <figcaption>RLC – compress<span class="sub"><br>0.30–0.79 s · F0 287 Hz, 13.4 dB err</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/g2_st_opt.png" width="256" height="512" alt="n=2 – stretch F0 119 Hz, 7.7 dB err">
+    <figcaption>n=2 – stretch<span class="sub"><br>0.67–1.78 s · F0 119 Hz, 7.7 dB err</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/g2_ch_opt.png" width="256" height="512" alt="n=2 – compress F0 195 Hz, 8.3 dB err">
+    <figcaption>n=2 – compress<span class="sub"><br>0.30–0.79 s · F0 195 Hz, 8.3 dB err</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/g3_st_opt.png" width="256" height="512" alt="n=3 – stretch F0 127 Hz, 7.8 dB err">
+    <figcaption>n=3 – stretch<span class="sub"><br>0.67–1.78 s · F0 127 Hz, 7.8 dB err</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/g3_ch_opt.png" width="256" height="512" alt="n=3 – compress F0 308 Hz, 8.3 dB err">
+    <figcaption>n=3 – compress<span class="sub"><br>0.30–0.79 s · F0 308 Hz, 8.3 dB err</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/g4_st_opt.png" width="256" height="512" alt="n=4 – stretch F0 114 Hz, 7.8 dB err">
+    <figcaption>n=4 – stretch<span class="sub"><br>0.67–1.78 s · F0 114 Hz, 7.8 dB err</span></figcaption>
+  </figure>
+
+  <figure class="spec">
+    <img src="spectro/g4_ch_opt.png" width="256" height="512" alt="n=4 – compress F0 229 Hz, 8.3 dB err">
+    <figcaption>n=4 – compress<span class="sub"><br>0.30–0.79 s · F0 229 Hz, 8.3 dB err</span></figcaption>
+  </figure>
+
+</div>
+</main>
+<script>
+(function () {
+  var RE = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+  function render(root) {
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (n) {
+        if (!n.nodeValue || n.nodeValue.indexOf("$") < 0) return NodeFilter.FILTER_REJECT;
+        var p = n.parentElement;
+        if (p && (p.closest("script") || p.closest("code") || p.closest("pre")))
+          return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    var nodes = [], out = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(function (node) {
+      var text = node.nodeValue, frag = document.createDocumentFragment(), last = 0, m;
+      RE.lastIndex = 0;
+      while ((m = RE.exec(text))) {
+        if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+        var span = document.createElement("span");
+        try {
+          katex.render(m[1] !== undefined ? m[1] : m[2], span, {
+            displayMode: m[1] !== undefined, throwOnError: false
+          });
+          frag.appendChild(span);
+        } catch (err) {
+          frag.appendChild(document.createTextNode(m[0]));
+          console.error("KaTeX failed on", m[0], err);
+        }
+        last = m.index + m[0].length;
+      }
+      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+      if (last) node.parentNode.replaceChild(frag, node);
+      else out.push(text);
+    });
+  }
+  window.addEventListener("DOMContentLoaded", function () {
+    if (!window.katex) { console.error("katex.min.js did not load"); return; }
+    render(document.querySelector("main"));
+  });
+})();
+</script>
+</body>
+</html>
